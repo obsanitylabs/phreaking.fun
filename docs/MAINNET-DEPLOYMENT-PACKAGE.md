@@ -162,6 +162,8 @@ NO-GO) and nothing here authorises a mainnet broadcast.
 | F-3 operator row — pricer/registry decimals coupling | For every pooled token, assert on-chain `pricer.priceOf(token)` decimals == `registry.decimalsOf(token)` **before opening the pool** (mismatch makes every deposit revert fail-closed). Wording is not duplicated here — see the operator checklist row. | Operator (stage 7) | `contracts/README.md` § "F-3 operator checklist row (handed to stage 7)" |
 | Deployer renouncements asserted (N-2) | `script/Deploy.s.sol` must complete with the deployer EOA holding **no** `KEEPER_ROLE` on either source and **no** `DEFAULT_ADMIN_ROLE` on sources or pricer, asserted on-chain post-broadcast; the multisig is the sole admin/pricing authority (§4). | Senior Solidity Engineer | `contracts/README.md` findings row **N-2**; `script/Deploy.s.sol` post-broadcast asserts |
 | Mainnet executor delta audit (OBS-670) | The new `MainnetBoxExecutor` and its deploy/wiring delta (`script/Deploy.s.sol` inline path + `script/DeployMainnetExecutor.s.sol`) must pass an independent delta audit with **zero open critical/high findings** on the in-scope set. Auditor must affirmatively verify P1–P6 (caller auth; snapshot-delta no-custody; pay-only-`user`; no admin fund-movement incl. the disclosed no-`receive()` deviation; on-chain slippage bound incl. the D-3 oracle-inflation/MEV direction; allowance hygiene). | Chief Auditor + external auditor | OBS-670 `executor-design` §8; OBS-734 PASS-WITH-CHANGES |
+| Executor route slippage ceiling review (OBS-737 F1) | At deploy time review **every** `EXECUTOR_ROUTE_*_SLIPPAGE_BPS` and require `<= 200` (and `<= BPS`). The constructor only rejects `== 10_000`; a value in `(200, 10_000]` ships an operationally weak bound and a value `> BPS` underflows and bricks the immutable route. Routes are immutable, so this cannot be fixed post-deploy. | Operator / Deployer | OBS-737 verdict Finding 1; OBS-738 acting-CTO Low |
+| Executor `minOut` rounding at small deposits (OBS-738 Low) | For very small non-zero `valueUsd1e8` the §4 `minOut` formula can round to 0 (zero bound) even though §4 asserts `minOut > 0`. Verify the minimum deposit / route sizing at deploy time; a `minOut > 0` guard is a candidate future revision. Economic risk is bounded by the tiny deposit. | Senior Solidity Engineer / Operator | OBS-738 acting-CTO Low |
 
 ## 6b. Mainnet executor (OBS-670) — ownerless, non-custodial, killable, disclosed
 
@@ -180,6 +182,12 @@ audited fleet SHA and is not touched.
   proxy/`delegatecall`. Router, pricer, WETH, the box allowlist and the route table are
   constructor-immutable (no setter). The only privileged role is pause-only `GUARDIAN_ROLE` (24 h-timelocked,
   permissionless unpause); the multisig `DEFAULT_ADMIN_ROLE` manages that role.
+- **Role surface — standard OZ `AccessControl`.** Confirmed intended by the Acting CTO (OBS-738): the
+  multisig `DEFAULT_ADMIN_ROLE` can grant/revoke/renounce `DEFAULT_ADMIN_ROLE` itself in addition to managing
+  `GUARDIAN_ROLE`. This is **not** a fund-movement path and cannot change immutable config. Operational
+  policy: the multisig must not renounce its sole admin role. Design rev 3 should correct the "can only
+  rotate [the guardian]" wording to this operational scope, plus the stale rev-1 "WETH balance is zero"
+  text (read as "no deposit-attributable WETH residual versus the pre-call snapshot").
 - **No `receive()`/`fallback()`** — a deliberate, disclosed deviation from the frozen `IBoxExecutor` NatSpec.
   Native arrives only as `msg.value` on the authenticated payable `execute`; a bare ETH transfer reverts.
 - **Deployment.** On mainnet with `EXECUTOR` unset, `script/Deploy.s.sol` deploys the executor **inline**

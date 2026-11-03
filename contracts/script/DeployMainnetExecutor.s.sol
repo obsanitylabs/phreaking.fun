@@ -22,7 +22,9 @@ import {DeployPhreaking, DeployConfig, ExecutorRouteConfig, readExecutorRoutesFr
 ///           EXECUTOR_BOX_COUNT + EXECUTOR_BOX_<i>, and EXECUTOR_ROUTE_COUNT + EXECUTOR_ROUTE_<i>_*
 ///         (`BOX_INDEX`, `TOKEN_IN`, `PATH`, `TOKEN_OUT`, `OUTPUT_VALUE_BPS`, `SLIPPAGE_BPS`).
 ///         The route `BOX_INDEX` is 0..16 in the fleet's constructor order; `Deploy.s.sol` maps it onto the
-///         box it deploys, so wiring is never dependent on the operator predicting CREATE addresses.
+///         box it deploys, so the route-to-box mapping does not depend on predicting CREATE addresses.
+///         The box allowlist addresses are different: the operator must supply `EXECUTOR_BOX_<i>` values
+///         that match the boxes which will exist in this run (the rehearsal reconstructs the fleet here).
 ///
 ///         ADMIN must be the deploy key's address. The real script requires ADMIN != MULTISIG and
 ///         KEEPER_A != KEEPER_B. The fleet's final DEFAULT_ADMIN_ROLE handoff to MULTISIG is unchanged; the
