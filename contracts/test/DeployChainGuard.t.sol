@@ -3,7 +3,8 @@ pragma solidity ^0.8.26;
 
 import {Test} from "forge-std/Test.sol";
 import {Vm} from "forge-std/Vm.sol";
-import {DeployPhreaking, DeployConfig} from "../script/Deploy.s.sol";
+import {DeployPhreaking, DeployConfig, ExecutorRouteConfig} from "../script/Deploy.s.sol";
+import {MainnetBoxExecutor} from "../mainnet-executor/src/MainnetBoxExecutor.sol";
 
 /// @notice OBS-320: the deploy script must hard-fail on any non-Sepolia chain (e.g. mainnet, chainId 1)
 ///         when any of VAR_CAP_USD / TX_CAP_USD / WALLET_CAP_USD is unset, because a cap of 0 means
@@ -83,5 +84,55 @@ contract DeployChainGuardTest is Test {
         vm.recordLogs();
         new DeployPhreaking().runWithConfig(cfg);
         assertEq(_countExecutorWired(vm.getRecordedLogs()), 17, "executor must be set on all 17 boxes");
+    }
+
+    /// @notice OBS-670/735: with EXECUTOR unset on mainnet, `Deploy.s.sol` deploys the MainnetBoxExecutor
+    ///         inline after the 17 box constructors and wires it to all 17 boxes.
+    function test_SucceedsOnMainnet_InlineExecutorWhenExecutorUnset() public {
+        DeployConfig memory cfg = _config();
+        cfg.executor = address(0); // trigger the inline path
+        cfg.varCapUsd = 100000000000;
+        cfg.txCapUsd = 100000000;
+        cfg.walletCapUsd = 10000000000;
+        cfg.executorRouter = makeAddr("router");
+        cfg.executorWeth = makeAddr("weth");
+        cfg.minOutputValueBps = 5_000;
+
+        address tokenIn = makeAddr("tokenIn");
+        address tokenOut = makeAddr("tokenOut");
+        ExecutorRouteConfig[] memory routes = new ExecutorRouteConfig[](1);
+        routes[0] = ExecutorRouteConfig({
+            boxIndex: 0,
+            tokenIn: tokenIn,
+            path: abi.encodePacked(tokenIn, uint24(3_000), tokenOut),
+            tokenOut: tokenOut,
+            outputValueBps: 10_000,
+            slippageBps: 100
+        });
+        cfg.executorRoutes = routes;
+
+        vm.chainId(MAINNET_CHAIN_ID);
+        vm.recordLogs();
+        new DeployPhreaking().runWithConfig(cfg);
+
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        bytes32 executorChanged = keccak256("ExecutorChanged(address)");
+        address wired;
+        uint256 wiredCount;
+        for (uint256 i = 0; i < logs.length; i++) {
+            if (logs[i].topics[0] != executorChanged) continue;
+            wired = address(uint160(uint256(logs[i].topics[1])));
+            wiredCount++;
+        }
+        assertEq(wiredCount, 17, "inline executor must be wired on all 17 boxes");
+        assertEq(MainnetBoxExecutor(wired).minOutputValueBps(), 5_000, "inline executor config mismatch");
+        assertTrue(
+            MainnetBoxExecutor(wired).hasRole(MainnetBoxExecutor(wired).GUARDIAN_ROLE(), cfg.guardian),
+            "inline executor guardian not set"
+        );
+        assertTrue(
+            MainnetBoxExecutor(wired).hasRole(MainnetBoxExecutor(wired).DEFAULT_ADMIN_ROLE(), cfg.multisig),
+            "inline executor admin not handed to multisig"
+        );
     }
 }

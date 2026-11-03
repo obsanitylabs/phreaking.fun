@@ -50,3 +50,31 @@ jobs:
 
       - name: Run Forge tests (default parallelism)
         run: forge test -vvv
+
+  # OBS-670/735: the mainnet executor is a separate Foundry sub-project. It must not inherit the fleet's
+  # previous executor-test gap (OBS-620 F6), so it gets its own job with its own working directory.
+  mainnet-executor:
+    name: Mainnet executor
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: contracts/mainnet-executor
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+
+      - name: Show Forge version
+        run: forge --version
+
+      - name: Run Forge build
+        run: forge build --sizes
+
+      - name: Run Forge tests (default parallelism)
+        run: forge test -vvv

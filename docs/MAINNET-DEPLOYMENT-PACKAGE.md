@@ -34,6 +34,7 @@ filled in by the deployer at deployment time — nothing is pre-deployed on main
 | LINK | `0x779877A7B0D9E8603169DdbD7836e478b4624789` | Mainnet canonical: `0x4fEdC5c2B5a58E0FAd45d097CBFC0E5c4Fa9a5A1` |
 | WETH (wrapped) | `0x3FbDc62324e3957544f1Ab60C19CeB81F0870d46` | Mainnet canonical: `0xC02aaA39b223FE7D6aACe318E0cEa7812a055dCd` |
 | Mystery box token (ERC-20) | `[see constants/currencies.ts mysteryBoxToken]` | `[PENDING DEPLOY]` |
+| MainnetBoxExecutor (ownerless, non-custodial settlement executor; OBS-670) | `[not on Sepolia — see §9.2]` | `[PENDING DEPLOY]` |
 
 Frontend gate: `HomeClient.tsx` hard-blocks all wallet writes when `chainId !== 11155111` ("Mainnet está
 desativado"). **This gate must remain until G5.** Lifting it is an explicit board action, not a code change.
@@ -63,7 +64,7 @@ disclosed in §3a, and no role in it can move user funds.
 | Per-transaction cap | Max USD value per single purchase or donation tx, enforced **in-contract** (`MysteryBoxBase.setPerTransactionCap`); `0` = disabled. | Eng | Value: `[PENDING CFO]` |
 | Per-wallet cap | Max cumulative USD value per wallet address, enforced **in-contract** (`MysteryBoxBase.setPerWalletCap`); `0` = disabled. | Eng + CISO | Value: `[PENDING CFO]` |
 | Emergency stop, reachable in minutes | All rebuilt contracts (§8) ship with guardian `pause()`/timelocked unpause, OBS-128 M-4; guardian = 2-of-3 multisig. Pause must be drilled end-to-end on Sepolia before launch (step 5). | Senior Solidity Engineer | **MET BY REBUILD — pending deployment + drill** |
-| No silent privileged fund movement | **Confirmed by construction of the rebuild (§8): no privileged role can sweep or move user funds.** The rebuilt fleet is **non-upgradeable** — no implementation swap and no proxy admin. The fleet contains no admin fund-withdrawal function, no `sweep`/`rescue`/`recover`, no `receive()`/`fallback()`, and no outbound `safeTransfer` (only inbound `safeTransferFrom` on deposit). Admin capability is limited to the configuration surface disclosed in §3a. | Senior Solidity Engineer + Chief Auditor review | **MET BY REBUILD — pending deployment** |
+| No silent privileged fund movement | **Confirmed by construction of the rebuild (§8): no privileged role can sweep or move user funds.** The rebuilt fleet is **non-upgradeable** — no implementation swap and no proxy admin. The fleet contains no admin fund-withdrawal function, no `sweep`/`rescue`/`recover`, no `receive()`/`fallback()`, and no outbound `safeTransfer` (only inbound `safeTransferFrom` on deposit). Admin capability is limited to the configuration surface disclosed in §3a. **The new `MainnetBoxExecutor` (OBS-670) holds the same stance: no `owner`/`sweep`/`rescue`/`recover`, no proxy/`delegatecall`, and no `receive()`/`fallback()` — native is accepted only as `msg.value` on the authenticated, payable `execute` (a deliberate, disclosed deviation from the frozen `IBoxExecutor` NatSpec hint). Its only privileged role is pause-only (guardian, 24 h-timelocked unpause); the multisig `DEFAULT_ADMIN_ROLE` manages that role.** | Senior Solidity Engineer + Chief Auditor review | **MET BY REBUILD — pending deployment** |
 | Staged cap increases | Each increase requires: (a) ≥7 consecutive days clean operating window, (b) CISO sign-off on incident log = zero severity-1/2 events, (c) CEO approval in writing. Cap increases are incremental (≤50% of current), never to the full unlimited state before G5. | CFO proposes / CEO approves | Procedure defined here; amounts pending |
 | Public disclosure language | "The phreaking.fun smart contracts have been internally reviewed by the development team but not yet audited by an independent firm. Total user value is capped at $[CAP] per board policy, and caps will remain until an external audit is complete." — must appear on site before first mainnet tx. | CISO + Legal (if any) | Language drafted; publish before go-live |
 
@@ -106,8 +107,10 @@ The rebuilt fleet is **non-upgradeable** (`BoxTokenRegistry.sol:9`, `TokenPricer
 | `BoxTokenRegistry.registerToken` / `setPoolMembership` / `setActive` | Add/remove/disable tokens and pools | Configuration only; cannot move funds |
 | `ReferralRegistry.setMaxRewardsPerReferrer` | Set the per-referrer reward cap (`0` = unlimited) | Bounds program exposure; `ReferralToken.maxSupply` hard-caps it |
 | `MINTER_ROLE` grants (referral token) | Mint/burn referral rewards | Referral program only; `maxSupply` bounds exposure |
+| `MainnetBoxExecutor` guardian (`GUARDIAN_ROLE`) | Pause new settlements in one tx; queue an unpause | Pause-only; **no fund movement**. Unpause is timelocked (24 h) and permissionless after the delay |
+| `MainnetBoxExecutor` `DEFAULT_ADMIN_ROLE` | Grant/revoke the executor's `GUARDIAN_ROLE` | Role management only; cannot move funds, and cannot change the immutable router/pricer/WETH/box allowlist/route table (there is no setter) |
 
-**Plain statement:** no privileged role can sweep or move user funds. The fleet contains no admin fund-withdrawal function, no `sweep`/`rescue`/`recover`, no `receive()`/`fallback()`, and no outbound `safeTransfer` (only inbound `safeTransferFrom` on deposit), and the contracts are **non-upgradeable** (no implementation swap, no proxy admin). A compromised admin can mis-configure or censor the fleet but **cannot extract user funds**.
+**Plain statement:** no privileged role can sweep or move user funds. The fleet contains no admin fund-withdrawal function, no `sweep`/`rescue`/`recover`, no `receive()`/`fallback()`, and no outbound `safeTransfer` (only inbound `safeTransferFrom` on deposit), and the contracts are **non-upgradeable** (no implementation swap, no proxy admin). The `MainnetBoxExecutor` inherits this stance: its only value-bearing path is `execute`, where value goes (i) to the immutable router as swap input and (ii) **to `user`** as swap output — never to the executor, an admin, or a role holder. It has **no** `receive()`/`fallback()`; native enters only as `msg.value` on the authenticated payable `execute`, a deliberate, disclosed deviation from the frozen `IBoxExecutor` NatSpec (implementing a bare `receive()` would recreate the OBS-620 F4 donation/griefing surface). A compromised admin can mis-configure or censor the fleet but **cannot extract user funds**.
 
 ## 4. Key management
 
@@ -158,6 +161,31 @@ NO-GO) and nothing here authorises a mainnet broadcast.
 | Per-contract fuzz re-run (CTO mainnet gate) | Before any mainnet broadcast, **re-run the fuzz/invariant harness one-model-context-per-contract** (the OBS-248 coverage caveat is made conditional on this; the reproducible per-contract re-run with `--fuzz-seed` is the accepted-evidence path). | Eng | CTO disposition [OBS-345](/OBS/issues/OBS-345); caveat row in `contracts/README.md` ("Coverage caveat") |
 | F-3 operator row — pricer/registry decimals coupling | For every pooled token, assert on-chain `pricer.priceOf(token)` decimals == `registry.decimalsOf(token)` **before opening the pool** (mismatch makes every deposit revert fail-closed). Wording is not duplicated here — see the operator checklist row. | Operator (stage 7) | `contracts/README.md` § "F-3 operator checklist row (handed to stage 7)" |
 | Deployer renouncements asserted (N-2) | `script/Deploy.s.sol` must complete with the deployer EOA holding **no** `KEEPER_ROLE` on either source and **no** `DEFAULT_ADMIN_ROLE` on sources or pricer, asserted on-chain post-broadcast; the multisig is the sole admin/pricing authority (§4). | Senior Solidity Engineer | `contracts/README.md` findings row **N-2**; `script/Deploy.s.sol` post-broadcast asserts |
+| Mainnet executor delta audit (OBS-670) | The new `MainnetBoxExecutor` and its deploy/wiring delta (`script/Deploy.s.sol` inline path + `script/DeployMainnetExecutor.s.sol`) must pass an independent delta audit with **zero open critical/high findings** on the in-scope set. Auditor must affirmatively verify P1–P6 (caller auth; snapshot-delta no-custody; pay-only-`user`; no admin fund-movement incl. the disclosed no-`receive()` deviation; on-chain slippage bound incl. the D-3 oracle-inflation/MEV direction; allowance hygiene). | Chief Auditor + external auditor | OBS-670 `executor-design` §8; OBS-734 PASS-WITH-CHANGES |
+
+## 6b. Mainnet executor (OBS-670) — ownerless, non-custodial, killable, disclosed
+
+The mainnet settlement executor is the **ownerless, non-custodial, non-upgradeable** `MainnetBoxExecutor`
+([`contracts/mainnet-executor/src/MainnetBoxExecutor.sol`](../contracts/mainnet-executor/src/MainnetBoxExecutor.sol)),
+design and audit-scope in OBS-670 `executor-design` rev 2 (Chief Auditor PASS-WITH-CHANGES, OBS-734). It is
+the **only new trust-critical contract** in the mainnet package; `contracts/src/**` is byte-frozen to the
+audited fleet SHA and is not touched.
+
+- **Pay-the-user, atomically.** Each `execute` swaps `tokenIn` for the immutable route's `tokenOut` and
+  delivers the output **directly to the depositor** (`recipient == user`). There is no inter-transaction
+  balance: post-conditions are snapshot-**deltas** (D-1), so pre-existing forced dust cannot brick a route.
+- **Caller-authenticated.** `require(msg.sender == boxType)` **and** an immutable `isBox` allowlist; no
+  caller can make the executor pull from a different box.
+- **No admin fund-movement path.** No `owner`, no `sweep`/`rescue`/`recover`, no `transferOwnership`, no
+  proxy/`delegatecall`. Router, pricer, WETH, the box allowlist and the route table are
+  constructor-immutable (no setter). The only privileged role is pause-only `GUARDIAN_ROLE` (24 h-timelocked,
+  permissionless unpause); the multisig `DEFAULT_ADMIN_ROLE` manages that role.
+- **No `receive()`/`fallback()`** — a deliberate, disclosed deviation from the frozen `IBoxExecutor` NatSpec.
+  Native arrives only as `msg.value` on the authenticated payable `execute`; a bare ETH transfer reverts.
+- **Deployment.** On mainnet with `EXECUTOR` unset, `script/Deploy.s.sol` deploys the executor **inline**
+  (after the 17 box constructors, so it binds the immutable box allowlist) and wires it to all 17 boxes.
+  `script/DeployMainnetExecutor.s.sol` is the Sepolia/local rehearsal and is chain-guarded away from mainnet.
+  Runbook/tests: `cd contracts/mainnet-executor && forge test -vvv`.
 
 ## 7. Evidence to attach to OBS-129 on completion
 
@@ -255,15 +283,21 @@ acceptance; until it is bound, the pool config cannot be executed by the enginee
 deployment should run this step BEFORE the admin handoff**, while the deployer still holds
 `DEFAULT_ADMIN_ROLE`, so the fleet ships deposit-ready.
 
-### 9.2 Sepolia executor is custody-by-design — never deploy it to mainnet
+### 9.2 Mainnet executor — pay-the-user, no custody (OBS-670) — supersedes the custody-by-design testnet actor
 
 `TestnetSettlingExecutor` `0xc584a46b911EAfbBdB7fe6b59446a06509380287` is a **testnet-only** settling actor
 that holds every pulled ERC-20 and every native deposit until the owner sweeps it. `owner` is the deployer EOA
 `0x3539327E34a8262ec8b6F197B8F769660d0948fc` with **no rotation path**; `sweep()` is the only privileged
-surface; `execute()` never pays the user. That custody model is acceptable for Sepolia value only and is
-**explicitly excluded from mainnet**: the mainnet executor must instead pay the user within the atomic
-deposit, hold no balance between transactions, and expose no unaccounted admin fund-movement path (or a
-disclosed, time-locked one).
+surface; `execute()` never pays the user. That custody model is **explicitly excluded from mainnet** and must
+never be deployed there.
+
+The mainnet executor is the **ownerless, non-custodial, non-upgradeable** `MainnetBoxExecutor` (OBS-670
+`executor-design` rev 2; Chief Auditor PASS-WITH-CHANGES on OBS-734). It pays the user **within the atomic
+deposit**, holds **no balance between transactions** (snapshot-delta post-conditions, D-1), authenticates its
+caller as a configured box, and exposes **no unaccounted admin fund-movement path** — the only privileged role
+is pause-only (guardian, 24 h-timelocked permissionless unpause). See §6b for the full disclosed surface and
+the §6a delta-audit gate. Source: `contracts/mainnet-executor/src/MainnetBoxExecutor.sol`; tests:
+`cd contracts/mainnet-executor && forge test -vvv`. Mainnet address: `[PENDING DEPLOY]`.
 
 ### 9.3 Forge gas-limit finding (from the OBS-321 broadcast)
 

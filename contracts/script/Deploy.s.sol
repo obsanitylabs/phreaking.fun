@@ -28,6 +28,8 @@ import {CoinGatchaBox} from "../src/CoinGatchaBox.sol";
 import {ReferralToken} from "../src/ReferralToken.sol";
 import {ReferralRegistry} from "../src/ReferralRegistry.sol";
 
+import {MainnetBoxExecutor} from "../mainnet-executor/src/MainnetBoxExecutor.sol";
+
 /// @title Deploy.s.sol — phreaking.fun Sepolia deployment (OBS-129 Phase 2)
 /// @notice Deploys the full box fleet + referral system with bounded-launch wiring:
 ///          - ADMIN must be the address that signs this script's broadcast transactions (the deployer EOA);
@@ -66,6 +68,22 @@ import {ReferralRegistry} from "../src/ReferralRegistry.sol";
 ///         OBS-539: production reads these values from the process environment in `run()`. Tests MUST use
 ///         `runWithConfig` with an explicit struct instead of `vm.setEnv`, because `vm.setEnv` mutates a
 ///         process-global map shared across parallel forge-test threads (cross-suite races).
+///
+///         OBS-670/735 mainnet executor: on mainnet (chainId 1) with `EXECUTOR` unset, `_deploy`
+///         constructs the ownerless, non-custodial `MainnetBoxExecutor` inline — immediately after the 17
+///         box constructors, so it can bind the immutable box allowlist — and wires it to all 17 boxes.
+///         The existing `EXECUTOR`-env path is unchanged for Sepolia/local. The inline executor's
+///         `DEFAULT_ADMIN_ROLE` is handed to MULTISIG alongside the fleet's. Router/WETH/routes are read
+///         from the `EXECUTOR_ROUTER` / `EXECUTOR_WETH` / `EXECUTOR_ROUTE_*` env values.
+struct ExecutorRouteConfig {
+    uint8 boxIndex;        // 0..16, matching the 17-box constructor order below.
+    address tokenIn;       // address(0) = native (path must start with WETH).
+    bytes path;            // packed DEX path.
+    address tokenOut;      // must equal the last 20 bytes of `path`.
+    uint16 outputValueBps; // expected output value as bps of the deposit USD value.
+    uint16 slippageBps;    // tolerance below the oracle-expected output.
+}
+
 struct DeployConfig {
     address admin;             // signer of this broadcast == deployer EOA.
     address multisig;          // final DEFAULT_ADMIN_ROLE holder (2-of-3).
@@ -78,6 +96,11 @@ struct DeployConfig {
     uint256 walletCapUsd;      // per-wallet cap (USD 1e8); 0 = unset.
     uint256 referralMaxSupply; // ReferralToken exposure cap; 0 = default (10_000 ether).
     uint256 ethPriceUsd;       // native ETH USD seed at 1e8; 0 = leave unseeded (keepers quote before launch).
+    // ---- OBS-670/735 mainnet executor (used only when EXECUTOR is unset on chainId 1) ----
+    address executorRouter;          // immutable DEX router; required for an inline executor.
+    address executorWeth;            // immutable canonical WETH; required for an inline executor.
+    uint16 minOutputValueBps;        // immutable route floor; required for an inline executor.
+    ExecutorRouteConfig[] executorRoutes; // immutable per-(box, tokenIn) route table.
 }
 
 contract DeployPhreaking is Script {
@@ -97,14 +120,19 @@ contract DeployPhreaking is Script {
             admin: vm.envAddress("ADMIN"),
             multisig: vm.envAddress("MULTISIG"),
             guardian: vm.envAddress("GUARDIAN"),
-            executor: vm.envAddress("EXECUTOR"),
+            // Optional: on mainnet an unset EXECUTOR triggers the inline MainnetBoxExecutor deployment.
+            executor: vm.envOr("EXECUTOR", address(0)),
             keeperA: vm.envAddress("KEEPER_A"),
             keeperB: vm.envAddress("KEEPER_B"),
             varCapUsd: _optionalEnvUint(vm, "VAR_CAP_USD"),
             txCapUsd: _optionalEnvUint(vm, "TX_CAP_USD"),
             walletCapUsd: _optionalEnvUint(vm, "WALLET_CAP_USD"),
             referralMaxSupply: _optionalEnvUint(vm, "REFERRAL_MAX_SUPPLY"),
-            ethPriceUsd: _optionalEnvUint(vm, "ETH_PRICE_USD")
+            ethPriceUsd: _optionalEnvUint(vm, "ETH_PRICE_USD"),
+            executorRouter: vm.envOr("EXECUTOR_ROUTER", address(0)),
+            executorWeth: vm.envOr("EXECUTOR_WETH", address(0)),
+            minOutputValueBps: uint16(vm.envOr("EXECUTOR_MIN_OUTPUT_VALUE_BPS", uint256(0))),
+            executorRoutes: readExecutorRoutesFromEnv(vm)
         }));
     }
 
@@ -122,8 +150,15 @@ contract DeployPhreaking is Script {
         address guardian = config.guardian; // on-call emergency pause role.
         address executor = config.executor; // trusted off-chain settlement actor (see NatSpec above).
         require(admin != multisig, "DeployPhreaking: ADMIN and MULTISIG must differ");
-        require(executor != address(0), "DeployPhreaking: EXECUTOR must be set");
-        require(executor != admin && executor != multisig && executor != guardian, "DeployPhreaking: EXECUTOR must be a distinct contract");
+        // The executor is resolved after the 17 boxes exist. An explicit EXECUTOR is always accepted; when
+        // it is unset, mainnet deploys the OBS-670 MainnetBoxExecutor inline (it binds the immutable box
+        // allowlist). Off-mainnet an explicit EXECUTOR is still required.
+        bool inlineExecutor = executor == address(0);
+        if (inlineExecutor) {
+            require(block.chainid == 1, "DeployPhreaking: EXECUTOR must be set off-mainnet");
+        } else {
+            require(executor != admin && executor != multisig && executor != guardian, "DeployPhreaking: EXECUTOR must be a distinct contract");
+        }
 
         uint256 varCap = config.varCapUsd;
         uint256 txCap  = config.txCapUsd;
@@ -145,7 +180,10 @@ contract DeployPhreaking is Script {
         console.log("admin:    ", admin);
         console.log("multisig: ", multisig);
         console.log("guardian: ", guardian);
-        console.log("executor: ", executor);
+        console.log("executor: ", executor); // 0 => inline MainnetBoxExecutor on mainnet (OBS-670/735)
+        if (inlineExecutor) {
+            console.log("EXECUTOR unset: deploying MainnetBoxExecutor inline after the 17 boxes.");
+        }
         if (varCap == 0 || txCap == 0 || walCap == 0) {
             console.log("WARNING: one or more caps unset - contracts deploy with cap = 0 (unlimited). Set them before launch.");
         } else {
@@ -214,6 +252,33 @@ contract DeployPhreaking is Script {
         console.log("DiamondBox:       ", address(diamond));
         console.log("RussianFlagBox:   ", address(rf));
         console.log("CoinGatchaBox:    ", address(cg));
+
+        // ---- OBS-670/735 mainnet executor --------------------------------------------------------------
+        // The executor binds an immutable box allowlist, so it is deployed here — after the 17 boxes and
+        // before the `setExecutor` block. On mainnet with EXECUTOR unset, this constructs the ownerless,
+        // non-custodial MainnetBoxExecutor inline; on every other chain the explicit EXECUTOR is used.
+        address[] memory boxList = new address[](17);
+        boxList[0] = address(mystery);
+        boxList[1] = address(red);
+        boxList[2] = address(blue);
+        boxList[3] = address(green);
+        boxList[4] = address(white);
+        boxList[5] = address(orange);
+        boxList[6] = address(yellow);
+        boxList[7] = address(pink);
+        boxList[8] = address(purple);
+        boxList[9] = address(rainbow);
+        boxList[10] = address(black);
+        boxList[11] = address(check);
+        boxList[12] = address(silver);
+        boxList[13] = address(gold);
+        boxList[14] = address(diamond);
+        boxList[15] = address(rf);
+        boxList[16] = address(cg);
+        if (inlineExecutor) {
+            executor = _deployMainnetExecutorInline(config, admin, guardian, pricer, boxList);
+            console.log("MainnetBoxExecutor (inline): ", executor);
+        }
 
         // ---- referral system ----------------------------------------------------------
         uint256 maxSupply = config.referralMaxSupply;
@@ -340,6 +405,13 @@ contract DeployPhreaking is Script {
         referralToken.grantRole(DEFAULT_ADMIN_ROLE, multisig);       referralToken.renounceRole(DEFAULT_ADMIN_ROLE, admin);
         referralRegistry.grantRole(DEFAULT_ADMIN_ROLE, multisig);    referralRegistry.renounceRole(DEFAULT_ADMIN_ROLE, admin);
 
+        // OBS-670/735: the inline MainnetBoxExecutor's admin role is handed to MULTISIG too. The only
+        // privileged surface it controls is the pause-only GUARDIAN_ROLE; it can move no user funds.
+        if (inlineExecutor) {
+            MainnetBoxExecutor(executor).grantRole(DEFAULT_ADMIN_ROLE, multisig);
+            MainnetBoxExecutor(executor).renounceRole(DEFAULT_ADMIN_ROLE, admin);
+        }
+
         vm.stopBroadcast();
 
         // ---- N-2: assert the deployer EOA's renouncements on-chain (views, no broadcast needed) ----------
@@ -359,8 +431,65 @@ contract DeployPhreaking is Script {
         console.log("deployer key (secret names recorded in the deployment package); rotate/destroy per runbook after broadcast.");
     }
 
+    /// @dev Deploy the OBS-670 MainnetBoxExecutor inline, binding the freshly constructed box allowlist.
+    ///      The route table is keyed by box index (0..16) so the operator never has to predict CREATE
+    ///      addresses. Every route is validated by the executor constructor (D-2) — a bad route reverts
+    ///      the whole broadcast, and there is no post-deploy fix path by design.
+    function _deployMainnetExecutorInline(
+        DeployConfig memory config,
+        address admin,
+        address guardian,
+        TokenPricer pricer,
+        address[] memory boxList
+    ) internal returns (address) {
+        require(config.executorRouter != address(0), "DeployPhreaking: EXECUTOR_ROUTER unset for inline executor");
+        require(config.executorWeth != address(0), "DeployPhreaking: EXECUTOR_WETH unset for inline executor");
+        require(config.minOutputValueBps != 0, "DeployPhreaking: EXECUTOR_MIN_OUTPUT_VALUE_BPS unset");
+        require(boxList.length == 17, "DeployPhreaking: expected 17 boxes");
+
+        MainnetBoxExecutor.RouteConfig[] memory routes =
+            new MainnetBoxExecutor.RouteConfig[](config.executorRoutes.length);
+        for (uint256 i = 0; i < config.executorRoutes.length; i++) {
+            ExecutorRouteConfig memory t = config.executorRoutes[i];
+            require(t.boxIndex < 17, "DeployPhreaking: executor route box index out of range");
+            routes[i] = MainnetBoxExecutor.RouteConfig({
+                box: boxList[t.boxIndex],
+                tokenIn: t.tokenIn,
+                path: t.path,
+                tokenOut: t.tokenOut,
+                outputValueBps: t.outputValueBps,
+                slippageBps: t.slippageBps
+            });
+        }
+
+        MainnetBoxExecutor ex = new MainnetBoxExecutor(
+            admin, guardian, config.executorRouter, address(pricer), config.executorWeth, config.minOutputValueBps, boxList, routes
+        );
+        return address(ex);
+    }
+
     /// @dev Reads an optional uint env var; defaults to 0 when unset.
     function _optionalEnvUint(Vm vm, string memory name) internal view returns (uint256 value) {
         value = vm.envOr(name, uint256(0));
+    }
+}
+
+/// @dev Reads the inline executor route table from `EXECUTOR_ROUTE_COUNT` + `EXECUTOR_ROUTE_<i>_*` env
+///      values. Empty when `EXECUTOR_ROUTE_COUNT` is unset. Kept env-based (never `vm.setEnv`) so the
+///      parallel-test determinism guarantee of OBS-539 is preserved. File-level so the OBS-670 standalone
+///      `DeployMainnetExecutor.s.sol` can reuse it.
+function readExecutorRoutesFromEnv(Vm vm) view returns (ExecutorRouteConfig[] memory routes) {
+    uint256 count = vm.envOr("EXECUTOR_ROUTE_COUNT", uint256(0));
+    routes = new ExecutorRouteConfig[](count);
+    for (uint256 i = 0; i < count; i++) {
+        string memory prefix = string.concat("EXECUTOR_ROUTE_", vm.toString(i), "_");
+        routes[i] = ExecutorRouteConfig({
+            boxIndex: uint8(vm.envUint(string.concat(prefix, "BOX_INDEX"))),
+            tokenIn: vm.envAddress(string.concat(prefix, "TOKEN_IN")),
+            path: vm.envBytes(string.concat(prefix, "PATH")),
+            tokenOut: vm.envAddress(string.concat(prefix, "TOKEN_OUT")),
+            outputValueBps: uint16(vm.envUint(string.concat(prefix, "OUTPUT_VALUE_BPS"))),
+            slippageBps: uint16(vm.envUint(string.concat(prefix, "SLIPPAGE_BPS")))
+        });
     }
 }
