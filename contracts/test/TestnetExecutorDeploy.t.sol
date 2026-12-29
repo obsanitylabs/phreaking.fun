@@ -5,7 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {Vm} from "forge-std/Vm.sol";
 
 import {DeployTestnetSettlingExecutor} from "../script/DeployTestnetSettlingExecutor.s.sol";
-import {DeployConfig} from "../script/Deploy.s.sol";
+import {DeployConfig, ExecutorRouteConfig} from "../script/Deploy.s.sol";
 import {TestnetSettlingExecutor} from "../testnet-settling-executor/src/TestnetSettlingExecutor.sol";
 import {MysteryBox} from "../src/MysteryBox.sol";
 import {MysteryBoxBase} from "../src/MysteryBoxBase.sol";
@@ -85,7 +85,11 @@ contract TestnetExecutorDeployTest is Test {
             txCapUsd: 1_000_000_000_000, // 10,000 USD at 1e8
             walletCapUsd: 1_000_000_000_000, // 10,000 USD at 1e8
             referralMaxSupply: 0,
-            ethPriceUsd: 0
+            ethPriceUsd: 0,
+            executorRouter: address(0),
+            executorWeth: address(0),
+            minOutputValueBps: 0,
+            executorRoutes: new ExecutorRouteConfig[](0)
         });
     }
 

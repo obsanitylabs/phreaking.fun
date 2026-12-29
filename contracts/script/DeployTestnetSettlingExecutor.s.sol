@@ -6,7 +6,7 @@ import {Script} from "forge-std/Script.sol";
 import {Vm} from "forge-std/Vm.sol";
 
 import {TestnetSettlingExecutor} from "../testnet-settling-executor/src/TestnetSettlingExecutor.sol";
-import {DeployPhreaking, DeployConfig} from "./Deploy.s.sol";
+import {DeployPhreaking, DeployConfig, ExecutorRouteConfig} from "./Deploy.s.sol";
 
 /// @title DeployTestnetSettlingExecutor.s.sol — OBS-557 Sepolia-only executor deploy + fleet wiring
 /// @notice Deploys the OBS-522 `TestnetSettlingExecutor`, then runs the real `Deploy.s.sol` in the same
@@ -72,7 +72,11 @@ contract DeployTestnetSettlingExecutor is Script {
             txCapUsd: _optionalEnvUint(vm, "TX_CAP_USD"),
             walletCapUsd: _optionalEnvUint(vm, "WALLET_CAP_USD"),
             referralMaxSupply: _optionalEnvUint(vm, "REFERRAL_MAX_SUPPLY"),
-            ethPriceUsd: _optionalEnvUint(vm, "ETH_PRICE_USD")
+            ethPriceUsd: _optionalEnvUint(vm, "ETH_PRICE_USD"),
+            executorRouter: address(0),
+            executorWeth: address(0),
+            minOutputValueBps: 0,
+            executorRoutes: new ExecutorRouteConfig[](0)
         });
 
         deployedExecutor = _deployWithConfig(config);
