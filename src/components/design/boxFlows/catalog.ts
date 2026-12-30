@@ -39,6 +39,7 @@ export const BOXES: BoxDefinition[] = [
     toolkit: "core",
     accent: "#22E584",
     icon: "gift",
+    art: "/boxes/mysteryBox.svg",
     oneLine: "Deposit crypto. Receive one random token from the live pool.",
     detail:
       "The truest mystery. Deposit one to four tokens and receive a randomly selected token from the active pool. The output is not known when you sign.",
@@ -191,6 +192,7 @@ export const BOXES: BoxDefinition[] = [
     toolkit: "refresh",
     accent: "#FD9C26",
     icon: "bitcoin",
+    art: "/boxes/orangeBox.svg",
     oneLine: "Sweep dust and selected coins into WBTC.",
     detail:
       "Shit-to-Bit. Select dust positions or individual coins and convert the lot to WBTC. Useful for cleaning a wallet without bridging each asset by hand.",
@@ -219,6 +221,7 @@ export const BOXES: BoxDefinition[] = [
     toolkit: "refresh",
     accent: "#A855F7",
     icon: "image",
+    art: "/boxes/purpleBox.svg",
     oneLine: "Dump unwanted NFTs for altcoins — or flip altcoins into NFTs.",
     detail:
       "The NFT <-> altcoin highway. Dump unwanted NFTs for altcoins of similar dollar value, or spend altcoins to receive NFTs. When possible, altcoin dumps sweep the floor of the Black Box Harold collection.",
@@ -366,6 +369,7 @@ export const BOXES: BoxDefinition[] = [
     toolkit: "adrenaline",
     accent: "#E5E7EB",
     icon: "grid",
+    art: "/boxes/checkeredBox.svg",
     oneLine: "Trade your whole portfolio with another player. No takebacks.",
     detail:
       "Shuffle your hand with someone else's. Two players escrow their entire portfolios and swap them. Value may be higher or lower. Once matched, there are no takebacks.",
@@ -403,6 +407,7 @@ export const BOXES: BoxDefinition[] = [
     toolkit: "adrenaline",
     accent: "#D52B1E",
     icon: "flag",
+    art: "/boxes/russianFlagBox.svg",
     oneLine: "A random 24-hour GMX long or short on Russian-developed coins.",
     detail:
       "Funds are converted to USDC, then a random 2-10 leverage long is placed on GMX (Arbitrum) across Russian-developed coins: ETH, SOL, LINK, AAVE, TON, XMR. There is a 1 in 6 chance the position goes short. The trade closes after 24 hours. Positive PnL is taxed: 13% under 2.4%, 15% from 2.4% to 50%, 22% above 50%.",
@@ -546,6 +551,7 @@ export const BOXES: BoxDefinition[] = [
     toolkit: "arcade",
     accent: "#F59E0B",
     icon: "gamepad",
+    art: "/boxes/coinGatchaBox.svg",
     oneLine: "Grab a ball. Keep the coin inside.",
     detail:
       "A claw machine for coins. Deposit, grab a ball, and receive the coin inside. Three machines at $1, $10, and $100 per grab. Prize inventory is pre-funded and static; a ball can be worth more than the grab price. 3% swap markup and 10% gas premium apply.",
