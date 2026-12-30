@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Lock } from "lucide-react";
+import OptimizedImage from "@/components/common/OptimizedImage";
 import {
   BOX_BY_ID,
   BOXES,
@@ -567,6 +568,17 @@ export function BoxFlowApp() {
                       {box.mechanicLabel}
                     </span>
                   </span>
+                  {box.art && (
+                    <span className="mt-3 flex h-24 items-center justify-center" aria-hidden="true">
+                      <OptimizedImage
+                        src={box.art}
+                        alt=""
+                        width={64}
+                        height={96}
+                        className="object-contain"
+                      />
+                    </span>
+                  )}
                   <span className="mt-3 text-[12px] leading-snug text-white/75">{box.oneLine}</span>
                   <span className="mt-auto flex items-center justify-between pt-3 text-[9px] uppercase tracking-widest text-white/40">
                     <span className="flex flex-wrap gap-1">

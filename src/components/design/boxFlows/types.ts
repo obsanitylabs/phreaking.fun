@@ -83,6 +83,7 @@ export interface BoxDefinition {
   accent: string;
   gradient?: boolean;
   icon: string;
+  art?: string;
   oneLine: string;
   detail: string;
   assetMode: AssetMode;
